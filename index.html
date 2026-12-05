@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111111">
+<meta name="description" content="設備の稼働状況をランダム時刻で観測・集計するワークサンプリング用アプリ">
+<title>ワークサンプリング</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 現場の観測用紙。静かで確実、片手で押し間違えない。
+   IDEA: クリップボードに挟んだワークサンプリング記録用紙。
+   PICTURE: 設備×状態の大きな記録グリッドそのもの。
+   COLOUR and TYPE: 白地・黒インク、状態の色だけが色。Archivoの数字＋Noto Sans JP。
+   LAYOUT: 1カラム、下部タブ、記録ボタンは親指の位置に固定。 */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mut:light-dark(#666,#a3a3a3);--line:light-dark(#e3e3e3,#2b2b2b);--card:light-dark(#f6f6f4,#181818);
+--c0:light-dark(#1557b0,#5b9bf0);--c1:light-dark(#c77700,#f0a630);--c2:light-dark(#0b7d72,#2dc2b1);--c4:light-dark(#6d4c41,#c49a8a);--c5:light-dark(#3949ab,#8c9eff);--c3:light-dark(#c8102e,#ff5a6e);--red:#e4002b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans JP",system-ui,sans-serif;overflow-x:clip;padding-bottom:150px}
+.num{font-family:Archivo,"Noto Sans JP",sans-serif;font-stretch:112%;font-weight:800;font-variant-numeric:tabular-nums}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}:focus-visible{outline:3px solid var(--c0);outline-offset:2px}
+.wrap{max-width:760px;margin:0 auto;padding:0 max(4vw,14px)}
+h2{font-size:20px;margin:28px 0 10px;line-height:1.2}
+.note{color:var(--mut);font-size:13px}
+.btn{min-height:44px;padding:8px 16px;border-radius:10px;border:1.5px solid var(--ink);background:transparent;font-weight:700}
+.btn.pri{background:var(--ink);color:var(--bg)}
+input,select,textarea{min-height:44px;font-size:16px;border:1.5px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg);width:100%}
+input:disabled,select:disabled{opacity:.5}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+header{border-top:6px solid var(--ink);padding:14px 0 10px}
+header .row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+header h1{font-size:22px;margin:0;line-height:1.1}
+#sync{font-size:13px;color:var(--mut)}#sync.warn{color:var(--c3);font-weight:700}
+</style>
+<header class="wrap"><div class="row"><h1>ワークサンプリング <span class="num" id="hn">10</span>台</h1><span id="sync">この端末に保存</span></div></header>
+
+<!-- 観測 -->
+<section id="v-obs" class="view wrap">
+<style>
+.next{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;align-items:center;padding:14px 16px;border-radius:14px;background:var(--card);margin-bottom:14px}
+.next .t{font-size:clamp(40px,12vw,56px);line-height:1}
+.next .s{font-size:14px;color:var(--mut)}.next .l{font-size:15px;font-weight:700}
+.next.due{background:var(--red);color:#fff}.next.due .s{color:#fff}
+.next.due{animation:pulse 1s ease-in-out infinite alternate}@keyframes pulse{to{filter:brightness(1.15)}}
+.mrow{display:grid;grid-template-columns:4.6em 1fr;gap:8px;align-items:stretch;padding:7px 0;border-bottom:1px solid var(--line)}
+.mname{display:flex;flex-direction:column;justify-content:center;font-size:14px;line-height:1.2;overflow-wrap:anywhere}
+.mname b{font-family:Archivo,sans-serif;font-size:22px;font-weight:800}
+.opts{display:grid;grid-template-columns:repeat(var(--k,4),minmax(0,1fr));gap:6px}
+.op{min-height:54px;border-radius:9px;border:2px solid var(--sc);background:transparent;color:var(--ink);font-size:13px;font-weight:700;line-height:1.2;padding:4px 2px;overflow-wrap:anywhere}
+.op.on{background:var(--sc);color:#fff}
+.bar{position:fixed;left:0;right:0;bottom:62px;background:var(--bg);border-top:1px solid var(--line);padding:10px 0;z-index:5}
+.bar .wrap{display:flex;gap:8px}
+#rec{flex:1;font-size:18px;min-height:52px}
+.recent{list-style:none;padding:0;margin:0}
+.recent li{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.chips{display:flex;gap:3px;flex-wrap:wrap}.chips i{width:14px;height:14px;border-radius:3px;background:var(--line)}
+.del{min-height:44px;margin-left:auto;border:0;background:none;color:var(--mut);text-decoration:underline}
+</style>
+<div class="next" id="next"><span class="t num" id="nt">--:--</span><span><span class="l" id="nl">観測予定なし</span><br><span class="s" id="ns">「予定」タブでランダム観測時刻を作成</span></span></div>
+<div id="mlist"></div>
+<p><input id="memo" placeholder="この巡回のメモ（任意：例 設備3 材料待ち）" maxlength="120"></p>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="wake">画面を点けたままにする</button><button class="btn" id="snd">通知音テスト</button><button class="btn pri" id="inst" hidden>アプリとしてインストール</button></div>
+<p class="note" id="wakeMsg"></p>
+<h2>直近の記録</h2>
+<ul class="recent" id="recent"></ul>
+</section>
+
+<!-- 予定 -->
+<section id="v-plan" class="view wrap" hidden>
+<style>
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+label{display:block;font-size:13px;font-weight:700;margin-bottom:4px}
+.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px;margin-top:12px}
+.slot{border:1.5px solid var(--line);border-radius:8px;padding:6px 8px;font-size:20px;text-align:center}
+.slot small{display:block;font-family:"Noto Sans JP";font-weight:400;font-size:12px;color:var(--mut)}
+.slot.done{background:var(--ink);color:var(--bg);border-color:var(--ink)}.slot.done small{color:var(--bg)}
+.slot.miss{border-style:dashed;color:var(--mut)}.slot.nx{border-color:var(--red);border-width:3px}
+</style>
+<h2>ランダム観測時刻の作成</h2>
+<p class="note">観測時刻を人が決めると、周期的な作業と同期したり「動いていそうな時」に偏ったりします。時刻を乱数で決めることがワークサンプリングの前提です。休憩時間は除外して割り付けます。</p>
+<div class="grid2">
+<div><label for="cs">開始</label><input type="time" id="cs"></div>
+<div><label for="ce">終了</label><input type="time" id="ce"></div>
+<div><label for="cn">1日の巡回回数</label><input type="number" id="cn" min="1" max="120"></div>
+<div><label for="cg">最小間隔（分）</label><input type="number" id="cg" min="0" max="120"></div>
+</div>
+<p><label for="cb">休憩・計画停止（除外）</label><input id="cb" placeholder="10:00-10:10, 12:00-13:00"></p>
+<button class="btn pri" id="gen">今日の観測時刻を生成</button>
+<p class="note" id="genMsg"></p>
+<div class="slots" id="slots"></div>
+</section>
+
+<!-- 集計 -->
+<section id="v-res" class="view wrap" hidden>
+<style>
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kpi{background:var(--card);border-radius:12px;padding:12px 14px}
+.kpi b{display:block;font-size:clamp(26px,7vw,34px);line-height:1.1}
+.kpi span{font-size:13px;color:var(--mut)}
+.sb{display:grid;grid-template-columns:5.5em 1fr;gap:8px;align-items:center;margin:6px 0;font-size:14px}
+.sb .tr{display:flex;height:28px;border-radius:6px;overflow:hidden;background:var(--line)}
+.sb .tr i{display:flex;align-items:center;justify-content:center;color:#fff;font-style:normal;font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px}.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+th{font-size:12px;color:var(--mut);font-weight:700}
+.fig{position:relative;min-height:260px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.ok{color:var(--c2);font-weight:700}.ng{color:var(--c3);font-weight:700}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<div class="grid2" style="margin-top:16px">
+<div><label for="met">精度を評価する指標</label><select id="met"></select></div>
+<div><label for="per">集計期間</label><select id="per"><option value="all">全期間</option><option value="today">今日のみ</option></select></div>
+</div>
+<h2 id="head">集計</h2>
+<div class="kpis" id="kpis"></div>
+<h2>設備別の状態構成</h2>
+<div class="legend" id="leg"></div>
+<div id="bars"></div>
+<h2>設備別の精度と必要観測数</h2>
+<p class="note" id="precNote"></p>
+<table class="stack" id="tbl"><thead id="th"></thead><tbody id="tb"></tbody></table>
+<h2>時間帯別（全設備）</h2>
+<p class="note">非稼働が特定の時間帯に集中していれば、原因は設備ではなく段取・材料供給・人の配置など運用側にある可能性が高いです。</p>
+<div id="hours"></div>
+<h2>収束の確認（全設備の累積比率）</h2>
+<p class="note">巡回を重ねて線が帯の中で落ち着けば、観測数は足りています。</p>
+<div class="fig"><svg id="conv"></svg></div>
+<h2>データの書き出し</h2>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button class="btn pri" id="dl">CSVをダウンロード</button>
+<button class="btn" id="cp">CSVをコピー</button>
+</div>
+<p class="note" id="expMsg">CSVは1行＝1設備×1回の観測（縦持ち）。Excelのピボットでそのまま集計できます。</p>
+</section>
+
+<!-- 設定 -->
+<section id="v-config" class="view wrap" hidden>
+<h2>設備と状態</h2>
+<div class="grid2">
+<div><label for="cN">設備の台数</label><select id="cN"></select></div>
+<div><label for="cK">状態の数</label><select id="cK"></select></div>
+</div>
+<p class="note" id="lockNote"></p>
+<h2>設備名</h2>
+<div class="grid2" id="names"></div>
+<h2>状態の名前</h2>
+<p class="note">最後の状態は「非稼働」として赤で表示し、稼働率＝それ以外の割合として計算します。</p>
+<div class="grid2" id="snames"></div>
+<h2>精度の基準</h2>
+<div class="grid2">
+<div><label for="ce2">目標精度（絶対誤差 ±%）</label><input type="number" id="ce2" min="0.5" max="20" step="0.5"></div>
+<div><label for="cc">信頼度</label><select id="cc"><option>90</option><option>95</option><option>99</option></select></div>
+</div>
+<h2>バックアップ</h2>
+<p class="note">記録はこの端末のブラウザ内だけに保存され、外部には送信されません。ブラウザのデータを消去したり端末を替えたりすると消えるため、定期的にバックアップを保存してください。</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="bkd">バックアップを保存</button><button class="btn" id="bk">バックアップをコピー</button></div>
+<p><label for="rf">バックアップから復元</label><input type="file" id="rf" accept=".json,application/json"></p>
+<p><textarea id="rs" rows="3" placeholder="または、バックアップの文字列をここに貼り付け"></textarea></p>
+<button class="btn" id="rsb">貼り付けた内容で復元</button>
+<p class="note" id="bkMsg"></p>
+<h2>全データの消去</h2>
+<button class="btn" id="wipe" style="border-color:var(--c3);color:var(--c3)">全記録を消去</button>
+<p class="note">Androidでは、Chromeのメニュー「ホーム画面に追加」または「アプリをインストール」で、アプリのように起動できます。一度開けば、電波のない場所でも起動します。</p>
+</section>
+
+<style>
+nav{position:fixed;left:0;right:0;bottom:0;height:62px;display:grid;grid-template-columns:repeat(4,1fr);background:var(--ink);z-index:6}
+nav a{display:flex;align-items:center;justify-content:center;color:var(--bg);opacity:.6;text-decoration:none;font-weight:700;font-size:15px}
+nav a.on{opacity:1;box-shadow:inset 0 4px 0 var(--red)}
+#toast{position:fixed;left:50%;bottom:140px;transform:translateX(-50%);width:max-content;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 14px;display:none;gap:12px;align-items:center;z-index:9;max-width:92vw}
+#toast button{background:none;border:0;color:var(--bg);text-decoration:underline;min-height:36px;font-weight:700}
+</style>
+<div class="bar" id="bar"><div class="wrap"><button class="btn" id="clr">クリア</button><button class="btn pri" id="rec">記録する</button></div></div>
+<div id="toast"><span id="tm"></span><button id="undo">取り消す</button></div>
+<nav><a href="#obs" data-v="obs">観測</a><a href="#plan" data-v="plan">予定</a><a href="#res" data-v="res">集計</a><a href="#config" data-v="config">設定</a></nav>
+
+<script>
+{
+const PAL=['var(--c0)','var(--c1)','var(--c2)','var(--c4)','var(--c5)'];
+const KEY='worksampling.v1',Z={90:1.645,95:1.96,99:2.576};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const p2=n=>String(n).padStart(2,'0');
+const ymd=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
+const today=()=>ymd(new Date());
+const hm2m=s=>{const[a,b]=String(s).split(':').map(Number);return a*60+(b||0)};
+const m2hm=m=>p2(Math.floor(m/60))+':'+p2(m%60);
+const nowM=()=>{const d=new Date();return d.getHours()*60+d.getMinutes()+d.getSeconds()/60};
+const tm=t=>{const d=new Date(t);return p2(d.getHours())+':'+p2(d.getMinutes())};
+const DEFST=['加工中','段取・調整','取外し','非稼働'];
+const def=()=>({v:2,u:0,bk:0,machines:Array.from({length:10},(_,i)=>'設備'+(i+1)),states:DEFST.slice(),cfg:{start:'08:30',end:'17:15',breaks:'10:00-10:10, 12:00-13:00, 15:00-15:10',n:20,gap:10,e:5,conf:95,metric:'0'},plan:{d:'',times:[]},rounds:[]});
+const norm=o=>{const d=def();if(!o||!Array.isArray(o.machines)||!Array.isArray(o.rounds))return null;
+ o.cfg=Object.assign(d.cfg,o.cfg||{});o.plan=o.plan&&Array.isArray(o.plan.times)?o.plan:d.plan;
+ o.machines=o.machines.slice(0,20).map(String);if(!o.machines.length)o.machines=d.machines;
+ o.states=Array.isArray(o.states)&&o.states.length>=2?o.states.slice(0,6).map(String):d.states;o.bk=o.bk||0;return o};
+let S=null;try{S=norm(JSON.parse(localStorage.getItem(KEY)||localStorage.getItem('ws8.v1')))}catch(e){}
+if(!S)S=def();
+const N=()=>S.machines.length,K=()=>S.states.length;
+const COL=j=>j===K()-1?'var(--c3)':PAL[j];
+const MET=()=>{const o={};S.states.forEach((s,j)=>o[j]=esc(s)+'率');o.op=`稼働率（「${esc(S.states[K()-1])}」以外）`;return o};
+const blank=()=>Array(N()).fill('-');
+let cur=blank(),lastId=null,alarmed='',ac=null,wl=null,deferred=null,ref=null,dirty=false,busy=false,syncT=null,dlCap=null,cloud='';
+
+function save(){S.u=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){$('#sync').textContent='保存できません（容量不足など）';return}syncLabel();clearTimeout(syncT);syncT=setTimeout(push,1200)}
+async function push(){if(!ref)return;dirty=true;if(busy)return;busy=true;
+ while(dirty){dirty=false;try{await ref.set({u:S.u,json:JSON.stringify(S)});cloud='クラウドにも保存済み '+tm(Date.now())}catch(e){cloud='クラウド保存に失敗（端末内には保存済み）';break}}busy=false;syncLabel()}
+function syncLabel(){const el=$('#sync'),old=!cloud&&S.rounds.length&&(!S.bk||Date.now()-S.bk>7*864e5);el.textContent=old?'バックアップ未保存（設定タブ）':(cloud||'この端末に保存');el.classList.toggle('warn',!!old)}
+function toast(msg,undo){$('#tm').textContent=msg;$('#undo').style.display=undo?'':'none';$('#toast').style.display='flex';clearTimeout(toast.t);toast.t=setTimeout(()=>$('#toast').style.display='none',5000)}
+async function download(name,text,type){if(dlCap){try{await dlCap.save({filename:name,data:text});return true}catch(e){return false}}try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);return true}catch(e){return false}}
+async function copy(t,el,msg){try{await navigator.clipboard.writeText(t);el.textContent=msg;return true}catch(e){el.textContent='コピーできませんでした。';return false}}
+
+/* ---- 観測 ---- */
+function renderObs(){
+ $('#hn').textContent=N();
+ if(cur.length!==N())cur=blank();
+ $('#mlist').innerHTML=S.machines.map((m,i)=>`<div class="mrow"><div class="mname"><b>${i+1}</b>${esc(m)}</div><div class="opts" style="--k:${K()>4?3:K()}">${S.states.map((s,j)=>`<button class="op${cur[i]==j?' on':''}" style="--sc:${COL(j)}" data-m="${i}" data-s="${j}" aria-pressed="${cur[i]==j}">${esc(s)}</button>`).join('')}</div></div>`).join('');
+ const k=cur.filter(c=>c!=='-').length;$('#rec').textContent=`記録する（${k}/${N()}）`;
+ const rs=S.rounds.slice(-8).reverse();
+ $('#recent').innerHTML=rs.length?rs.map(r=>`<li><span class="num">${tm(r.t)}</span><span class="chips">${[...r.s].map(c=>`<i style="background:${c==='-'?'var(--line)':COL(+c)}"></i>`).join('')}</span>${r.m?`<span class="note">${esc(r.m)}</span>`:''}<button class="del" data-del="${r.t}">削除</button></li>`).join(''):'<li class="note">まだ記録はありません。各設備の今の状態をタップして「記録する」。</li>';
+}
+$('#mlist').addEventListener('click',e=>{const b=e.target.closest('.op');if(!b)return;const i=+b.dataset.m,s=b.dataset.s;cur[i]=cur[i]===s?'-':s;renderObs()});
+$('#clr').onclick=()=>{cur=blank();renderObs()};
+function assignSlot(){if(S.plan.d!==today())return null;const n=nowM();let best=null;S.plan.times.forEach((x,i)=>{if(x.r==null&&x.t<=n+3&&x.t>=n-30)best=i});return best}
+$('#rec').onclick=()=>{
+ const k=cur.filter(c=>c!=='-').length;if(!k){toast('状態が1台も選ばれていません');return}
+ const r={t:Date.now(),s:cur.join('')};const m=$('#memo').value.trim();if(m)r.m=m;
+ const sl=assignSlot();if(sl!=null){r.pt=S.plan.times[sl].t;S.plan.times[sl].r=r.t}
+ S.rounds.push(r);lastId=r.t;cur=blank();$('#memo').value='';save();renderAll();
+ toast(`第${S.rounds.length}巡回を記録（${k}台）`+(k<N()?' ※未選択は未観測扱い':''),true);
+};
+function delRound(t){S.rounds=S.rounds.filter(r=>r.t!==t);S.plan.times.forEach(x=>{if(x.r===t)x.r=null});save();renderAll()}
+$('#undo').onclick=()=>{if(lastId){delRound(lastId);lastId=null;toast('取り消しました')}};
+$('#recent').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(!b)return;if(b.dataset.arm){delRound(+b.dataset.del)}else{b.dataset.arm=1;b.textContent='本当に削除';b.style.color='var(--c3)'}});
+
+/* ---- 通知・インストール ---- */
+function beep(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();[0,.35].forEach(d=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=988;o.connect(g);g.connect(ac.destination);const t=ac.currentTime+d;g.gain.setValueAtTime(.35,t);g.gain.exponentialRampToValueAtTime(.001,t+.3);o.start(t);o.stop(t+.3)})}catch(e){}}
+document.addEventListener('pointerdown',()=>{try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}},{once:true});
+$('#snd').onclick=()=>{beep();try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}};
+$('#wake').onclick=async()=>{try{if(wl){await wl.release();wl=null;$('#wake').textContent='画面を点けたままにする';$('#wakeMsg').textContent='';return}wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null;$('#wake').textContent='画面を点けたままにする'});$('#wake').textContent='画面点灯を解除';$('#wakeMsg').textContent='画面は消えません。観測時刻になると音と振動で知らせます。'}catch(e){$('#wakeMsg').textContent='この端末では画面点灯を保持できません。端末の「画面消灯までの時間」を長めにしてください。'}};
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&$('#wake').textContent==='画面点灯を解除'&&!wl){try{wl=await navigator.wakeLock.request('screen')}catch(e){}}});
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e;$('#inst').hidden=false});
+$('#inst').onclick=async()=>{if(!deferred)return;deferred.prompt();await deferred.userChoice.catch(()=>{});deferred=null;$('#inst').hidden=true};
+function tick(){
+ let txt='--:--',l='観測予定なし',s='「予定」タブでランダム観測時刻を作成',due=false;
+ if(S.plan.d===today()&&S.plan.times.length){const n=nowM();const i=S.plan.times.findIndex(x=>x.r==null&&x.t>=n-15);const done=S.plan.times.filter(x=>x.r!=null).length;
+  if(i<0){l='今日の予定は終了';s=`${done}/${S.plan.times.length} 回 観測済み`}
+  else{const x=S.plan.times[i];txt=m2hm(x.t);const d=x.t-n;
+   if(d<=0){due=true;l='今すぐ観測してください';s=`予定から ${Math.floor(-d)}分経過・全台を一巡して記録`;const key=S.plan.d+x.t;if(alarmed!==key){alarmed=key;beep();try{navigator.vibrate&&navigator.vibrate([400,150,400,150,400])}catch(e){}}}
+   else{l=`次の観測（${i+1}/${S.plan.times.length}回目）`;const mm=Math.floor(d),ss=Math.floor((d-mm)*60);s=`あと ${mm}分${p2(ss)}秒・観測済み ${done}回`}}}
+ $('#nt').textContent=txt;$('#nl').textContent=l;$('#ns').textContent=s;$('#next').classList.toggle('due',due);
+}
+setInterval(tick,1000);
+
+/* ---- 予定 ---- */
+function parseBreaks(s){return String(s).split(/[,、\s]+/).map(x=>x.split(/[-〜~]/)).filter(a=>a.length===2&&/\d/.test(a[0])&&/\d/.test(a[1])).map(([a,b])=>[hm2m(a),hm2m(b)]).filter(([a,b])=>b>a)}
+function renderPlan(){
+ const c=S.cfg;$('#cs').value=c.start;$('#ce').value=c.end;$('#cn').value=c.n;$('#cg').value=c.gap;$('#cb').value=c.breaks;
+ const n=nowM(),isT=S.plan.d===today();const nx=isT?S.plan.times.findIndex(x=>x.r==null&&x.t>=n-15):-1;
+ $('#slots').innerHTML=isT?S.plan.times.map((x,i)=>{const st=x.r!=null?'done':(x.t<n-15?'miss':(i===nx?'nx':''));return`<div class="slot num ${st}">${m2hm(x.t)}<small>${x.r!=null?'済 '+tm(x.r):st==='miss'?'見逃し':st==='nx'?'次':'未'}</small></div>`}).join(''):'';
+ if(!isT)$('#genMsg').textContent=S.plan.d?`前回の予定（${S.plan.d}）は終了しています。今日の分を生成してください。`:'';
+}
+['cs','ce','cn','cg','cb'].forEach(id=>$('#'+id).addEventListener('change',()=>{const c=S.cfg;c.start=$('#cs').value||c.start;c.end=$('#ce').value||c.end;c.n=Math.max(1,Math.min(120,+$('#cn').value||c.n));c.gap=Math.max(0,+$('#cg').value||0);c.breaks=$('#cb').value;save()}));
+$('#gen').onclick=()=>{
+ const c=S.cfg,s=hm2m(c.start),e=hm2m(c.end);if(!(e>s)){$('#genMsg').textContent='終了は開始より後にしてください。';return}
+ let iv=[[s,e]];for(const[a,b]of parseBreaks(c.breaks))iv=iv.flatMap(([x,y])=>b<=x||a>=y?[[x,y]]:[[x,Math.min(a,y)],[Math.max(b,x),y]].filter(([p,q])=>q>p));
+ const L=iv.reduce((t,[x,y])=>t+y-x,0);const pos=u=>{for(const[x,y]of iv){if(u<y-x)return x+u;u-=y-x}return e-1};
+ const Lp=L-(c.n-1)*c.gap;const best=Lp>0?Array.from({length:c.n},()=>Math.random()*Lp).sort((a,b)=>a-b).map((u,i)=>Math.round(pos(u+i*c.gap))):null;
+ if(!best){$('#genMsg').textContent=`${c.n}回・最小間隔${c.gap}分では時間内に収まりません。回数か間隔を減らしてください。`;return}
+ if(S.plan.d===today())S.plan.times.filter(x=>x.r!=null).forEach(k=>{const r=S.rounds.find(r=>r.t===k.r);if(r)delete r.pt});
+ S.plan={d:today(),times:best.map(t=>({t,r:null}))};
+ save();$('#genMsg').textContent=`稼働可能時間 ${Math.round(L)}分に ${c.n}回を乱数で割り付けました。`;renderAll();
+};
+
+/* ---- 集計 ---- */
+const rowsP=()=>$('#per').value==='today'?S.rounds.filter(r=>ymd(new Date(r.t))===today()):S.rounds;
+const hit=(ch,m)=>m==='op'?+ch!==K()-1:ch===m;
+function stat(rows,mi,m){let n=0,x=0;const c=Array(K()).fill(0);for(const r of rows)for(let i=0;i<N();i++){if(mi>=0&&i!==mi)continue;const ch=r.s[i];if(!ch||ch==='-'||+ch>=K())continue;n++;c[+ch]++;if(hit(ch,m))x++}
+ const p=n?x/n:0,z=Z[S.cfg.conf]||1.96,e=S.cfg.e/100;return{n,x,c,p,h:n?z*Math.sqrt(p*(1-p)/n):0,need:p>0&&p<1?Math.ceil(z*z*p*(1-p)/(e*e)):null}}
+const pct=v=>(v*100).toFixed(1)+'%';
+const sbar=(lab,c,n)=>`<div class="sb"><span>${lab}</span><div class="tr">${n?c.map((v,j)=>v?`<i style="width:${v/n*100}%;background:${COL(j)}">${v/n>=.09?Math.round(v/n*100)+'%':''}</i>`:'').join(''):''}</div></div>`;
+function renderRes(){
+ const MT=MET();if(!(S.cfg.metric in MT))S.cfg.metric='0';
+ const m=S.cfg.metric,rows=rowsP(),A=stat(rows,-1,m);
+ $('#met').innerHTML=Object.entries(MT).map(([k,v])=>`<option value="${k}"${k===m?' selected':''}>${v}</option>`).join('');
+ $('#head').innerHTML=`${MT[m]} — ${rows.length}巡回`;
+ const ok=A.need!=null&&A.n>=A.need;
+ $('#kpis').innerHTML=`<div class="kpi"><b class="num">${A.n?pct(A.p):'—'}</b><span>全設備の${MT[m]}</span></div>
+ <div class="kpi"><b class="num">±${A.n?(A.h*100).toFixed(1):'—'}<small style="font-size:.5em">pt</small></b><span>信頼度${S.cfg.conf}%の誤差（目標 ±${S.cfg.e}）</span></div>
+ <div class="kpi"><b class="num">${A.n}</b><span>観測数（${rows.length}巡回）</span></div>
+ <div class="kpi"><b class="num ${A.need==null?'':ok?'ok':'ng'}">${A.need??'—'}</b><span>全体で必要な観測数${A.need!=null&&!ok?`（あと${A.need-A.n}）`:ok?'（達成）':''}</span></div>`;
+ $('#leg').innerHTML=S.states.map((s,j)=>`<span><i style="background:${COL(j)}"></i>${esc(s)}</span>`).join('');
+ $('#bars').innerHTML=sbar('全体',A.c,A.n)+S.machines.map((nm,i)=>{const t=stat(rows,i,m);return sbar(esc(nm),t.c,t.n)}).join('');
+ $('#precNote').textContent=`必要数＝z²·p(1−p)/e²（z=${Z[S.cfg.conf]}, e=±${S.cfg.e}%）。設備ごとに判断するなら、各設備がこの数を満たす必要があります。`;
+ $('#th').innerHTML=`<tr><th>設備</th><th>観測数</th>${S.states.map(s=>`<th>${esc(s)}</th>`).join('')}<th>指標 ±誤差</th><th>必要数</th></tr>`;
+ $('#tbl').querySelectorAll('td[data-l]').forEach(td=>td.removeAttribute('data-l'));
+ $('#tb').innerHTML=S.machines.map((nm,i)=>{const t=stat(rows,i,m);const ok=t.need!=null&&t.n>=t.need;return`<tr><td>${esc(nm)}</td><td class="num">${t.n}</td>${t.c.map(v=>`<td>${t.n?pct(v/t.n):'—'}</td>`).join('')}<td>${t.n?pct(t.p)+' ±'+(t.h*100).toFixed(1):'—'}</td><td class="${t.need==null?'':ok?'ok':'ng'}">${t.need==null?'—':t.need+(ok?' 達成':' (あと'+(t.need-t.n)+')')}</td></tr>`}).join('');
+ const H={};for(const r of rows){const h=new Date(r.t).getHours();H[h]=H[h]||Array(K()+1).fill(0);for(const ch of r.s)if(ch!=='-'&&+ch<K()){H[h][+ch]++;H[h][K()]++}}
+ const hs=Object.keys(H).map(Number).sort((a,b)=>a-b);
+ $('#hours').innerHTML=hs.length?hs.map(h=>sbar(`<span class="num">${p2(h)}</span>時台 <span class="note">${H[h][K()]}</span>`,H[h].slice(0,K()),H[h][K()])).join(''):'<p class="note">記録がたまると表示されます。</p>';
+ drawConv();
+}
+const conv=$('#conv');
+function drawConv(){
+ const W=conv.clientWidth,Hh=conv.clientHeight;if(!W)return;const m=S.cfg.metric,rows=rowsP(),z=Z[S.cfg.conf]||1.96;
+ let n=0,x=0;const pts=[];for(const r of rows){for(const ch of r.s)if(ch!=='-'&&+ch<K()){n++;if(hit(ch,m))x++}if(n)pts.push([n,x/n,z*Math.sqrt((x/n)*(1-x/n)/n)])}
+ if(pts.length<2){conv.innerHTML=`<text x="${W/2}" y="${Hh/2}" text-anchor="middle" fill="currentColor" opacity=".6" font-size="14">2巡回以上で表示されます</text>`;return}
+ const L=40,R=12,T=14,B=30,NN=pts[pts.length-1][0],X=v=>L+(v/NN)*(W-L-R),Y=v=>T+(1-v)*(Hh-T-B);
+ const up=pts.map(p=>`${X(p[0])},${Y(Math.min(1,p[1]+p[2]))}`),dn=pts.map(p=>`${X(p[0])},${Y(Math.max(0,p[1]-p[2]))}`).reverse();
+ const yt=[0,.25,.5,.75,1].map(v=>`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="currentColor" opacity=".6">${v*100}%</text>`).join('');
+ const last=pts[pts.length-1];
+ conv.innerHTML=`${yt}<polygon points="${up.concat(dn).join(' ')}" fill="var(--c0)" opacity=".15"/><polyline points="${pts.map(p=>X(p[0])+','+Y(p[1])).join(' ')}" fill="none" stroke="var(--c0)" stroke-width="2.5"/>
+ <text x="${W-R}" y="${Hh-8}" text-anchor="end" font-size="11" fill="currentColor" opacity=".6">累積観測数 ${NN}</text><text x="${L}" y="${Hh-8}" font-size="11" fill="currentColor" opacity=".6">0</text>
+ <circle cx="${X(last[0])}" cy="${Y(last[1])}" r="4" fill="var(--c0)"/>`;
+}
+const ro=new ResizeObserver(drawConv);ro.observe(conv);
+$('#met').onchange=e=>{S.cfg.metric=e.target.value;save();renderRes()};$('#per').onchange=renderRes;
+
+/* ---- 書き出し・バックアップ ---- */
+function csv(){const q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;const L=['巡回No,日付,時刻,予定時刻,設備No,設備名,状態,メモ'];
+ S.rounds.forEach((r,k)=>{const d=new Date(r.t);for(let i=0;i<N();i++){const ch=r.s[i]||'-';L.push([k+1,ymd(d),p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds()),r.pt!=null?m2hm(r.pt):'',i+1,q(S.machines[i]),ch==='-'?'未観測':q(S.states[+ch]??''),q(r.m||'')].join(','))}});return L.join('\r\n')}
+$('#dl').onclick=async()=>{$('#expMsg').textContent=await download('worksampling_'+today()+'.csv','﻿'+csv(),'text/csv')?'CSVを保存しました（ダウンロードフォルダ）。':'保存できませんでした。「CSVをコピー」をお使いください。'};
+$('#cp').onclick=()=>copy(csv(),$('#expMsg'),`CSV（${S.rounds.length}巡回）をコピーしました。メールやメモ帳に貼り付けて送れます。`);
+const markBk=()=>{S.bk=Date.now();save()};
+$('#bkd').onclick=async()=>{if(await download('worksampling_backup_'+today()+'.json',JSON.stringify(S),'application/json')){markBk();$('#bkMsg').textContent='バックアップを保存しました（ダウンロードフォルダ）。'}else $('#bkMsg').textContent='保存できませんでした。「コピー」をお使いください。'};
+$('#bk').onclick=async()=>{if(await copy(JSON.stringify(S),$('#bkMsg'),'バックアップをコピーしました。メール等で自分宛てに保存してください。'))markBk()};
+function restore(text){let o=null;try{o=norm(JSON.parse(text))}catch(e){}if(!o){$('#bkMsg').textContent='バックアップの形式が正しくありません。';return}S=o;cur=blank();save();$('#rs').value='';$('#bkMsg').textContent=`復元しました（${S.rounds.length}巡回）。`;renderAll()}
+$('#rsb').onclick=()=>restore($('#rs').value);
+$('#rf').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(restore);e.target.value=''};
+$('#wipe').onclick=e=>{const b=e.currentTarget;if(!b.dataset.arm){b.dataset.arm=1;b.textContent=`本当に${S.rounds.length}巡回の記録を消去する`;return}const keep={machines:S.machines,states:S.states,cfg:S.cfg};S=def();Object.assign(S,keep);cur=blank();save();b.dataset.arm='';b.textContent='全記録を消去';renderAll()};
+
+/* ---- 設定 ---- */
+function renderCfg(){
+ const lock=S.rounds.length>0;
+ $('#cN').innerHTML=Array.from({length:20},(_,i)=>`<option${i+1===N()?' selected':''}>${i+1}</option>`).join('');
+ $('#cK').innerHTML=[2,3,4,5,6].map(k=>`<option${k===K()?' selected':''}>${k}</option>`).join('');
+ $('#cN').disabled=$('#cK').disabled=lock;
+ $('#lockNote').textContent=lock?'記録がある間は台数と状態の数を変更できません（名前は変更できます）。変えるときはバックアップを保存してから全記録を消去してください。':'';
+ $('#names').innerHTML=S.machines.map((m,i)=>`<div><label for="nm${i}">${i+1}</label><input id="nm${i}" data-i="${i}" value="${esc(m)}" maxlength="16"></div>`).join('');
+ $('#snames').innerHTML=S.states.map((s,j)=>`<div><label for="sn${j}"><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${COL(j)};vertical-align:-1px"></i> 状態${j+1}${j===K()-1?'（非稼働）':''}</label><input id="sn${j}" data-j="${j}" value="${esc(s)}" maxlength="10"></div>`).join('');
+ $('#ce2').value=S.cfg.e;$('#cc').value=S.cfg.conf;
+}
+$('#cN').onchange=e=>{if(S.rounds.length)return;const n=+e.target.value;S.machines=Array.from({length:n},(_,i)=>S.machines[i]??('設備'+(i+1)));cur=blank();save();renderAll()};
+$('#cK').onchange=e=>{if(S.rounds.length)return;const k=+e.target.value,last=S.states[K()-1];const head=S.states.slice(0,K()-1);const fill=['状態A','状態B','状態C','状態D','状態E'];
+ S.states=Array.from({length:k-1},(_,j)=>head[j]??fill[j]).concat(last);S.cfg.metric='0';cur=blank();save();renderAll()};
+$('#names').addEventListener('change',e=>{const i=e.target.dataset.i;if(i==null)return;S.machines[+i]=e.target.value.trim()||('設備'+(+i+1));save();renderObs()});
+$('#snames').addEventListener('change',e=>{const j=e.target.dataset.j;if(j==null)return;S.states[+j]=e.target.value.trim()||('状態'+(+j+1));save();renderObs()});
+$('#ce2').onchange=e=>{S.cfg.e=Math.max(.5,Math.min(20,+e.target.value||5));save()};$('#cc').onchange=e=>{S.cfg.conf=+e.target.value;save()};
+
+/* ---- 画面切替 ---- */
+function route(){const v=['obs','plan','res','config'].includes(location.hash.slice(1))?location.hash.slice(1):'obs';
+ document.querySelectorAll('.view').forEach(s=>s.hidden=s.id!=='v-'+v);document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
+ $('#bar').style.display=v==='obs'?'':'none';if(v==='res')renderRes();if(v==='plan')renderPlan();window.scrollTo(0,0)}
+function renderAll(){renderObs();renderPlan();renderCfg();if(!$('#v-res').hidden)renderRes();tick();syncLabel()}
+addEventListener('hashchange',route);renderAll();route();
+
+/* ---- Claude上で開いたとき：クラウド自動バックアップとダウンロード ---- */
+if(typeof window.claude!=='undefined'&&window.claude&&typeof window.claude.use==='function'){
+ (async()=>{try{dlCap=await claude.use('downloads')}catch(e){}})();
+ (async()=>{try{
+  const u=await claude.use('user'),db=await claude.use('db');if(!u||!db)return;
+  const id=await u.id();if(!id)return;
+  ref=db.doc('data/users/'+id+'/ws8');const to=setTimeout(()=>{cloud='オフライン（端末内に保存中）';syncLabel()},10000);
+  const snap=await ref.get();clearTimeout(to);
+  const r=snap.exists?norm((()=>{try{return JSON.parse(snap.data().json)}catch(e){return null}})()):null;
+  if(r&&(r.u||0)>(S.u||0)){S=r;cur=blank();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}cloud='クラウドから復元しました';renderAll()}
+  else{cloud='クラウドにも保存';if(S.u&&(!r||S.u>(r.u||0)))push();syncLabel()}
+ }catch(e){}})();
+}
+/* ---- オフライン起動・保存領域の保護 ---- */
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+}
+</script>
+</body>
+</html>

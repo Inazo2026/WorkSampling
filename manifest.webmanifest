@@ -1,0 +1,16 @@
+{
+  "name": "ワークサンプリング",
+  "short_name": "ワークサンプリング",
+  "description": "設備の稼働状況をランダム時刻で観測・集計するワークサンプリング用アプリ",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#111111",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
