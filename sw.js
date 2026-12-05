@@ -1,5 +1,5 @@
 // 更新したら VERSION の数字を上げてください（利用者の端末に新しい版が届きます）
-const VERSION = 'ws-v2';
+const VERSION = 'wss-v5';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
